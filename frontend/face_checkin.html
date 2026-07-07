@@ -116,6 +116,64 @@
   .stat-box.alighted .num { color: #16a34a; }
   .stat-box.not-boarded .num { color: #d97706; }
 
+  .roster-lists {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .roster-col h4 {
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .roster-col h4::before {
+    content: "";
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .roster-col.on-bus h4 { color: #2563eb; }
+  .roster-col.on-bus h4::before { background: #2563eb; }
+  .roster-col.not-boarded h4 { color: #d97706; }
+  .roster-col.not-boarded h4::before { background: #d97706; }
+  .roster-col.alighted h4 { color: #16a34a; }
+  .roster-col.alighted h4::before { background: #16a34a; }
+  .name-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 220px;
+    overflow-y: auto;
+  }
+  .name-list li {
+    font-size: 13px;
+    font-weight: 500;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .name-list li .sid { color: #94a3b8; font-size: 11px; font-weight: 400; white-space: nowrap; }
+  .name-list li.empty {
+    color: #94a3b8;
+    font-style: italic;
+    font-weight: 400;
+    border-style: dashed;
+    justify-content: flex-start;
+  }
+
+  @media (max-width: 620px) {
+    .roster-lists { grid-template-columns: 1fr; }
+  }
+
   button {
     padding: 10px 16px;
     border: none;
@@ -239,6 +297,21 @@
         <div class="lbl">Chưa lên</div>
       </div>
     </div>
+
+    <div class="roster-lists">
+      <div class="roster-col on-bus">
+        <h4>Đã lên xe (<span id="cntOnBus">0</span>)</h4>
+        <ul class="name-list" id="listOnBus"></ul>
+      </div>
+      <div class="roster-col not-boarded">
+        <h4>Chưa lên xe (<span id="cntNotBoarded">0</span>)</h4>
+        <ul class="name-list" id="listNotBoarded"></ul>
+      </div>
+      <div class="roster-col alighted">
+        <h4>Đã xuống xe (<span id="cntAlighted">0</span>)</h4>
+        <ul class="name-list" id="listAlighted"></ul>
+      </div>
+    </div>
   </div>
 
   <!-- Camera + điều khiển -->
@@ -296,11 +369,42 @@ function logLine(text, cls = 'log-info') {
   log.prepend(div);
 }
 
+function renderNameList(elId, students, emptyText) {
+  const ul = document.getElementById(elId);
+  ul.innerHTML = '';
+  if (!students || students.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = emptyText;
+    ul.appendChild(li);
+    return;
+  }
+  students.forEach(s => {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = s.full_name;
+    const sid = document.createElement('span');
+    sid.className = 'sid';
+    sid.textContent = s.student_id;
+    li.appendChild(name);
+    li.appendChild(sid);
+    ul.appendChild(li);
+  });
+}
+
 function updateRoster(summary) {
   if (!summary || !summary.counts) return;
   document.getElementById('statOnBus').textContent = summary.counts.on_bus ?? '-';
   document.getElementById('statAlighted').textContent = summary.counts.alighted ?? '-';
   document.getElementById('statNotBoarded').textContent = summary.counts.not_boarded ?? '-';
+
+  // Danh sach ten chi tiet cho tai xe: ai da len xe / ai chua len / ai da xuong
+  renderNameList('listOnBus', summary.still_on_bus, 'Chưa có ai lên xe');
+  renderNameList('listNotBoarded', summary.not_boarded_students, 'Tất cả đã lên xe');
+  renderNameList('listAlighted', summary.alighted_students, 'Chưa có ai xuống xe');
+  document.getElementById('cntOnBus').textContent = (summary.still_on_bus || []).length;
+  document.getElementById('cntNotBoarded').textContent = (summary.not_boarded_students || []).length;
+  document.getElementById('cntAlighted').textContent = (summary.alighted_students || []).length;
 }
 
 async function startCamera() {

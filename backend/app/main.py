@@ -74,8 +74,16 @@ def register_student(req: RegisterStudentRequest):
 
 @app.post("/api/checkin/start_trip")
 def start_trip(req: StartTripRequest):
-    """Tai xe bam 'bat dau chuyen' - nap danh sach hoc sinh du kien len xe nay."""
-    _active_trips[req.bus_id] = TripRoster(bus_id=req.bus_id, expected_students=req.expected_students)
+    """Tai xe bam 'bat dau chuyen' - nap danh sach hoc sinh du kien len xe nay.
+
+    Neu khong truyen danh sach cu the, mac dinh lay TAT CA hoc sinh da dang ky
+    khuon mat lam danh sach du kien -> tai xe thay ngay ai da len va ai chua len xe.
+    """
+    expected = req.expected_students or [
+        {"student_id": e.student_id, "full_name": e.full_name}
+        for e in _labeled_descriptors.values()
+    ]
+    _active_trips[req.bus_id] = TripRoster(bus_id=req.bus_id, expected_students=expected)
     return {"status": "ok", "bus_id": req.bus_id, "roster": _active_trips[req.bus_id].summary()}
 
 
@@ -148,6 +156,19 @@ async def end_trip(bus_id: str):
         _emergency_dispatcher.trigger(IncidentType.CHILD_LEFT_ON_BUS, bus_id=bus_id, custom_message=a.message)
 
     return payload
+
+
+@app.get("/api/checkin/roster/{bus_id}/detail")
+def get_roster_detail(bus_id: str):
+    """
+    Tra ve snapshot day du trang thai diem danh cua 1 chuyen xe.
+    Dashboard tai xe goi endpoint nay ngay khi trang load de hien thi
+    danh sach hoc sinh chinh xac ma khong can cho WebSocket event tiep theo.
+    """
+    trip = _active_trips.get(bus_id)
+    if trip is None:
+        raise HTTPException(404, f"Chua co chuyen dang chay cho xe {bus_id}.")
+    return {"bus_id": bus_id, "roster_summary": trip.summary()}
 
 
 # =====================================================================================

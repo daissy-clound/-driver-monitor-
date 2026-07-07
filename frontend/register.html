@@ -237,6 +237,24 @@
     font-size: 14px;
   }
 
+  .batch-summary { font-size: 13px; color: #475569; margin-bottom: 10px; font-weight: 600; }
+  .batch-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    padding: 9px 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    margin-bottom: 6px;
+    background: #f8fafc;
+  }
+  .batch-item .who { font-weight: 600; }
+  .batch-item .r-ok { color: #15803d; white-space: nowrap; }
+  .batch-item .r-warn { color: #d97706; white-space: nowrap; }
+  .batch-item .r-err { color: #dc2626; white-space: nowrap; }
+
   #modelStatus {
     display: inline-flex;
     align-items: center;
@@ -299,7 +317,7 @@
 
     <div class="instructions">
       <b>Hướng dẫn chụp mẫu:</b>
-      Chụp 5 tấm ảnh từ các góc khác nhau: <b>nhìn thẳng</b>, <b>nghiêng trái</b>, <b>nghiêng phải</b>, <b>ngồi cao</b>, <b>ngồi thấp</b>.
+      Chụp 5 tấm ảnh từ các góc khác nhau: nhìn thẳng, nghiêng trái, nghiêng phải, ngồi cao, ngồi thấp.
       Mỗi lần bấm "Chụp mẫu" hệ thống sẽ tự động phát hiện khuôn mặt và lưu lại. Phím tắt: <b>Space</b>.
     </div>
 
@@ -335,6 +353,22 @@
       <button class="btn-success" id="btnRegister" disabled>Lưu đăng ký</button>
       <button class="btn-outline" id="btnAddMore">Chụp thêm mẫu</button>
     </div>
+  </div>
+
+  <!-- Đăng ký hàng loạt từ thư mục ảnh -->
+  <div class="card">
+    <h2>Đăng ký hàng loạt từ thư mục ảnh</h2>
+    <div class="instructions">
+      <b>Cấu trúc thư mục yêu cầu:</b>
+      Chọn 1 thư mục cha chứa các thư mục con đặt tên theo dạng <b>HS_001_Nguyễn Văn A</b> (mã học sinh + họ tên). Mỗi thư mục con chứa các ảnh
+      khuôn mặt của học sinh (Nhìn thẳng, nghiêng trái, nghiêng phải, ngồi cao, ngồi thấp).
+    </div>
+    <div class="btn-row" style="align-items: center;">
+      <input type="file" id="folderInput" webkitdirectory directory multiple style="display:none;" />
+      <button class="btn-primary" id="btnPickFolder" disabled>Chọn thư mục ảnh</button>
+      <span id="folderPickInfo" style="font-size:13px; color:#64748b;"></span>
+    </div>
+    <div id="batchLog" style="margin-top: 14px;"></div>
   </div>
 
   <!-- Danh sách học sinh -->
@@ -408,6 +442,7 @@ async function loadModels() {
     document.getElementById('modelDot').classList.add('ready');
     document.getElementById('modelText').textContent = 'Model sẵn sàng';
     setStatus('Sẵn sàng. Nhập thông tin học sinh và bắt đầu chụp mẫu.', 'success');
+    document.getElementById('btnPickFolder').disabled = false;
     updateSampleUI();
   } catch(e) {
     document.getElementById('modelText').textContent = 'Tải model thất bại';
@@ -581,6 +616,140 @@ function renderStudentList() {
     </table>
   `;
 }
+
+// ============ Đăng ký hàng loạt từ thư mục ảnh ============
+const IMG_EXT = /\.(jpe?g|png|bmp|webp)$/i;
+const folderInput = document.getElementById('folderInput');
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+// "HS_001_Nguyễn Văn A" -> { student_id: "HS_001", full_name: "Nguyễn Văn A" }
+function parseStudentFolder(name) {
+  const m = name.match(/^\s*(HS[_-]?\d+)[_-](.+?)\s*$/i);
+  if (m) return { student_id: m[1].replace(/\s+/g, ''), full_name: m[2].trim() };
+  return null;
+}
+
+// Tính descriptor 128-D từ 1 file ảnh (null nếu không phát hiện khuôn mặt)
+async function descriptorFromFile(file) {
+  let url;
+  try {
+    url = URL.createObjectURL(file);
+    const img = await new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => res(im);
+      im.onerror = () => rej(new Error('Không đọc được ảnh'));
+      im.src = url;
+    });
+    const result = await faceapi
+      .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.4 }))
+      .withFaceLandmarks()
+      .withFaceDescriptor();
+    return result ? Array.from(result.descriptor) : null;
+  } catch (e) {
+    return null;
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+  }
+}
+
+document.getElementById('btnPickFolder').onclick = () => {
+  if (!modelReady) { setStatus('Model chưa sẵn sàng, vui lòng chờ.', 'warning'); return; }
+  folderInput.click();
+};
+
+folderInput.onchange = async () => {
+  const files = Array.from(folderInput.files || []);
+  folderInput.value = '';  // cho phép chọn lại cùng thư mục
+  if (files.length === 0) return;
+
+  // Gom ảnh theo thư mục con trực tiếp chứa ảnh
+  const groups = {};
+  for (const f of files) {
+    if (!IMG_EXT.test(f.name)) continue;
+    const parts = (f.webkitRelativePath || f.name).split('/');
+    const folder = parts.length >= 2 ? parts[parts.length - 2] : '';
+    (groups[folder] = groups[folder] || []).push(f);
+  }
+
+  const folderNames = Object.keys(groups).sort();
+  if (folderNames.length === 0) {
+    setStatus('Không tìm thấy ảnh nào (jpg/png) trong thư mục đã chọn.', 'warning');
+    return;
+  }
+
+  const logArea = document.getElementById('batchLog');
+  logArea.innerHTML = `<div class="batch-summary">Đang xử lý ${folderNames.length} thư mục học sinh...</div>`;
+  const listWrap = document.createElement('div');
+  logArea.appendChild(listWrap);
+
+  document.getElementById('btnPickFolder').disabled = true;
+  document.getElementById('folderPickInfo').textContent = '';
+  let okCount = 0, failCount = 0;
+
+  for (const folder of folderNames) {
+    const parsed = parseStudentFolder(folder);
+    const row = document.createElement('div');
+    row.className = 'batch-item';
+    listWrap.appendChild(row);
+
+    if (!parsed) {
+      row.innerHTML = `<span class="who">${esc(folder)}</span>`
+        + `<span class="r-err">Bỏ qua: tên thư mục không đúng dạng HS_001_Tên</span>`;
+      failCount++;
+      continue;
+    }
+
+    // Sắp xếp theo tên rồi lấy tối đa 5 ảnh đầu tiên (<5 vẫn nhận)
+    const imgs = groups[folder].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const chosen = imgs.slice(0, MAX_SAMPLES);
+    const who = `${esc(parsed.student_id)} — ${esc(parsed.full_name)}`;
+    row.innerHTML = `<span class="who">${who}</span><span class="r-warn">Đang xử lý ${chosen.length} ảnh...</span>`;
+
+    const descriptors = [];
+    let noFace = 0;
+    for (const file of chosen) {
+      const d = await descriptorFromFile(file);
+      if (d) descriptors.push(d); else noFace++;
+    }
+
+    if (descriptors.length === 0) {
+      row.innerHTML = `<span class="who">${who}</span>`
+        + `<span class="r-err">Thất bại: không phát hiện khuôn mặt trong ${chosen.length} ảnh</span>`;
+      failCount++;
+      continue;
+    }
+
+    try {
+      const resp = await fetch(API_BASE + '/api/checkin/register_student', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ student_id: parsed.student_id, full_name: parsed.full_name, descriptors }),
+      }).then(r => r.json());
+
+      const note = noFace ? ` (${noFace} ảnh không có mặt bị bỏ qua)` : '';
+      row.innerHTML = `<span class="who">${who}</span>`
+        + `<span class="r-ok">✓ Đăng ký ${descriptors.length}/${chosen.length} ảnh${note}</span>`;
+      okCount++;
+
+      const existing = registeredStudents.findIndex(s => s.student_id === parsed.student_id);
+      if (existing >= 0) registeredStudents[existing].num_samples = resp.num_samples;
+      else registeredStudents.push({ student_id: parsed.student_id, full_name: parsed.full_name, num_samples: resp.num_samples });
+      renderStudentList();
+    } catch (e) {
+      row.innerHTML = `<span class="who">${who}</span><span class="r-err">Lỗi gửi lên server</span>`;
+      failCount++;
+    }
+  }
+
+  logArea.querySelector('.batch-summary').textContent =
+    `Hoàn tất: ${okCount} học sinh đăng ký thành công, ${failCount} bỏ qua/thất bại.`;
+  setStatus(`Đăng ký hàng loạt xong: ${okCount} thành công, ${failCount} thất bại.`,
+    okCount ? 'success' : 'warning');
+  document.getElementById('btnPickFolder').disabled = false;
+};
 
 // Phím tắt Space = chụp mẫu
 document.addEventListener('keydown', e => {

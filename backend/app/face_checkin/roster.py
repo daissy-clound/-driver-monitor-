@@ -132,7 +132,19 @@ class TripRoster:
             "bus_id": self.bus_id,
             "total_students": len(self.roster),
             "counts": counts,
-            "still_on_bus": [e.full_name for e in self.roster.values() if e.status == "on_bus"],
+            # Danh sach chi tiet tung nhom de hien thi real-time tren dashboard tai xe
+            "not_boarded_students": [
+                {"student_id": e.student_id, "full_name": e.full_name}
+                for e in self.roster.values() if e.status == "not_boarded"
+            ],
+            "still_on_bus": [
+                {"student_id": e.student_id, "full_name": e.full_name}
+                for e in self.roster.values() if e.status == "on_bus"
+            ],
+            "alighted_students": [
+                {"student_id": e.student_id, "full_name": e.full_name}
+                for e in self.roster.values() if e.status == "alighted"
+            ],
         }
 
     def _log(self, student_id: str, event: str, alerts: List[ScanAlert]) -> None:

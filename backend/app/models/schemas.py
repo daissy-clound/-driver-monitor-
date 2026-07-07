@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 from typing import List, Optional
@@ -20,7 +21,8 @@ class FaceScanRequest(BaseModel):
 
 class StartTripRequest(BaseModel):
     bus_id: str
-    expected_students: List[dict]  # [{student_id, full_name}]
+    # [{student_id, full_name}] - de trong => mac dinh lay tat ca hoc sinh da dang ky khuon mat
+    expected_students: List[dict] = []
 
 
 # ---------- 2. Driver drowsiness (thong tin frame duoc gui dang base64 qua route rieng) ----------
